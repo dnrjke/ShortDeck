@@ -34,6 +34,7 @@ const STRINGS = {
     addSection: "Add Row",
     addFile: "Add File",
     addFolder: "Add Folder",
+    startup: "Start with Windows",
     close: "Close Window",
     newRow: "New Row",
     newItem: "New Item"
@@ -52,6 +53,7 @@ const STRINGS = {
     addSection: "행 추가",
     addFile: "파일 추가",
     addFolder: "폴더 추가",
+    startup: "시작 프로그램",
     close: "창 닫기",
     newRow: "새 행",
     newItem: "새 항목"
@@ -115,6 +117,7 @@ const state = {
   x: Number.isFinite(stored.x) ? stored.x : null,
   y: Number.isFinite(stored.y) ? stored.y : null,
   sections: stored.sections,
+  startup: false,
   editing: false,
   rename: null,
   menu: null,
@@ -334,24 +337,44 @@ function addSection() {
   renderWidget();
 }
 
+function pickedEntries(picked) {
+  const source = Array.isArray(picked.paths) && picked.paths.length ? picked.paths : [picked];
+  return source
+    .map((entry) => {
+      if (!entry) return null;
+      if (typeof entry === "string") return { path: entry, name: "" };
+      return { path: entry.path, name: entry.name || "" };
+    })
+    .filter((entry) => entry && entry.path);
+}
+
+function insertionIndex(section, target) {
+  if (!target || target.sectionId !== section.id) return section.items.length;
+  if (!target.itemId) return 0;
+  const index = section.items.findIndex((item) => item.id === target.itemId);
+  return index < 0 ? section.items.length : index;
+}
+
 async function addItem(kind, target) {
   const picked = await post("/api/pick", { kind });
-  if (!picked || !picked.ok || picked.cancelled || !picked.path) return;
+  if (!picked || !picked.ok || picked.cancelled) return;
+  const entries = pickedEntries(picked);
+  if (!entries.length) return;
   let section = target && target.sectionId ? findSection(target.sectionId) : null;
   if (!section) section = state.sections[state.sections.length - 1];
   if (!section) {
     section = { id: uid(), name: t("newRow"), items: [] };
     state.sections.push(section);
   }
-  const item = {
+  const items = entries.map((entry) => ({
     id: uid(),
-    name: picked.name || t("newItem"),
+    name: entry.name || t("newItem"),
     kind,
-    path: picked.path
-  };
-  section.items.push(item);
+    path: entry.path
+  }));
+  section.items.splice(insertionIndex(section, target), 0, ...items);
   state.editing = true;
-  state.rename = { sectionId: section.id, itemId: item.id };
+  state.rename = items.length === 1 ? { sectionId: section.id, itemId: items[0].id } : null;
   save();
   renderWidget();
 }
@@ -403,6 +426,11 @@ function menuButton(action, label, checked, danger, attrs) {
   return '<button type="button" data-action="' + action + '"' + (attrs || "") + className + ">" + esc(label) + tick + "</button>";
 }
 
+function languageRow() {
+  const current = state.lang === "ko" ? t("korean") : t("english");
+  return '<button type="button" class="lang" data-action="lang"><span>' + esc(t("language")) + '</span><span class="menu-value">' + esc(current) + "</span></button>";
+}
+
 function opacityRow() {
   const value = Math.round(state.opacity * 100);
   return '<label class="slider"><span>' + esc(t("opacity")) + '</span><input type="range" min="25" max="100" step="1" data-action="opacity" value="' + value + '"><span data-opacity-value>' + value + "</span></label>";
@@ -423,10 +451,9 @@ function renderMenu() {
     menuButton("theme", t("theme"), state.dark),
     opacityRow(),
     menuButton("bg-only", t("backgroundOnly"), state.backgroundOnly),
-    '<div class="menu-label">' + esc(t("language")) + "</div>",
-    menuButton("lang", t("english"), state.lang === "en", false, ' data-lang="en"'),
-    menuButton("lang", t("korean"), state.lang === "ko", false, ' data-lang="ko"')
+    languageRow()
   ];
+  if (embedded) parts.push(menuButton("startup", t("startup"), state.startup));
   if (state.editing) {
     parts.push('<div class="sep"></div>');
     if (target.sectionId) {
@@ -783,13 +810,15 @@ menu.addEventListener("click", (event) => {
     return;
   }
   if (action === "lang") {
-    const next = button.dataset.lang === "ko" ? "ko" : "en";
-    if (next !== state.lang) {
-      state.lang = next;
-      applyTheme();
-      save();
-      renderMenu();
-    }
+    state.lang = state.lang === "ko" ? "en" : "ko";
+    applyTheme();
+    save();
+    renderMenu();
+    if (embedded) window.chrome.webview.postMessage({ op: "lang", lang: state.lang });
+    return;
+  }
+  if (action === "startup") {
+    if (embedded) window.chrome.webview.postMessage({ op: "startup", enabled: !state.startup, lang: state.lang });
     return;
   }
   if (action === "close") {
@@ -859,6 +888,11 @@ if (embedded) {
       resolve(msg);
       return;
     }
+    if (msg.op === "startup") {
+      state.startup = !!msg.enabled;
+      if (state.menu) renderMenu();
+      return;
+    }
     if (msg.op === "dismiss") {
       closeMenu();
       return;
@@ -875,6 +909,7 @@ if (embedded) {
     save();
     alignFit(msg.dpi, 0);
   });
+  window.chrome.webview.postMessage({ op: "startup-query", lang: state.lang });
   if (Number.isFinite(state.x) && Number.isFinite(state.y)) scheduleFit();
   else window.chrome.webview.postMessage({ op: "hello" });
 }

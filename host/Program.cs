@@ -8,9 +8,11 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
+using Microsoft.Win32;
 
 namespace ShortDeck
 {
@@ -51,8 +53,10 @@ namespace ShortDeck
     const int SWP_NOACTIVATE = 0x0010;
     const int WS_POPUP = unchecked((int)0x80000000);
     const int WS_VISIBLE = 0x10000000;
-    const int WS_EX_APPWINDOW = 0x00040000;
+    const int WS_EX_TOOLWINDOW = 0x00000080;
     const int WS_EX_NOREDIRECTIONBITMAP = 0x00200000;
+    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    const string RunName = "ShortDeck";
     const int D3D_DRIVER_HARDWARE = 1;
     const int D3D_DRIVER_WARP = 5;
     const uint D3D11_CREATE_DEVICE_BGRA_SUPPORT = 0x20;
@@ -90,15 +94,20 @@ namespace ShortDeck
     bool hasWork;
     IntPtr hook;
     HookProc hookProc;
+    NotifyIcon tray;
+    Icon trayIcon;
+    ToolStripMenuItem startupItem;
+    ToolStripMenuItem exitItem;
 
     public Shell()
     {
       AutoScaleMode = AutoScaleMode.None;
       FormBorderStyle = FormBorderStyle.None;
       StartPosition = FormStartPosition.Manual;
-      ShowInTaskbar = true;
+      ShowInTaskbar = false;
       Text = "ShortDeck";
       Bounds = new Rectangle(80, 80, 320, 280);
+      CreateTray();
     }
 
     protected override CreateParams CreateParams
@@ -107,7 +116,8 @@ namespace ShortDeck
       {
         var cp = base.CreateParams;
         cp.Style = WS_POPUP | WS_VISIBLE;
-        cp.ExStyle |= WS_EX_NOREDIRECTIONBITMAP | WS_EX_APPWINDOW;
+        cp.ExStyle |= WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW;
+        cp.ExStyle &= ~0x00040000;
         return cp;
       }
     }
@@ -115,8 +125,7 @@ namespace ShortDeck
     protected override void OnHandleCreated(EventArgs e)
     {
       base.OnHandleCreated(e);
-      hookProc = OnMouse;
-      hook = SetWindowsHookEx(WH_MOUSE_LL, hookProc, IntPtr.Zero, 0);
+      HookMouse();
       if (starting) return;
       starting = true;
       BeginInvoke(new Action(() =>
@@ -173,6 +182,7 @@ namespace ShortDeck
       else web.Navigate("http://127.0.0.1:4741/?app=1");
       MoveFocus(CoreWebView2MoveFocusReason.Programmatic);
       ready = true;
+      ShellDialog.Warm();
     }
 
     void CreateComposition()
@@ -221,6 +231,20 @@ namespace ShortDeck
         if (op == "close")
         {
           Close();
+          return;
+        }
+        if (op == "startup-query" || op == "startup" || op == "lang")
+        {
+          string lang = JsonText(root, "lang");
+          bool hasEnabled = root.TryGetProperty("enabled", out var enabled) && (enabled.ValueKind == JsonValueKind.True || enabled.ValueKind == JsonValueKind.False);
+          bool turnOn = hasEnabled && enabled.ValueKind == JsonValueKind.True;
+          BeginInvoke(new Action(() =>
+          {
+            if (!string.IsNullOrEmpty(lang)) ApplyTrayLanguage(lang);
+            if (op == "startup" && hasEnabled) SetStartup(turnOn);
+            SyncTrayStartup();
+            if (op != "lang") Post(new { op = "startup", enabled = IsStartup() });
+          }));
           return;
         }
         if (op == "pick" || op == "open")
@@ -452,6 +476,20 @@ namespace ShortDeck
       Post(new { op = "dismiss" });
     }
 
+    void HookMouse()
+    {
+      if (hook != IntPtr.Zero) return;
+      hookProc = OnMouse;
+      hook = SetWindowsHookEx(WH_MOUSE_LL, hookProc, IntPtr.Zero, 0);
+    }
+
+    void UnhookMouse()
+    {
+      if (hook == IntPtr.Zero) return;
+      UnhookWindowsHookEx(hook);
+      hook = IntPtr.Zero;
+    }
+
     IntPtr OnMouse(int code, IntPtr wParam, IntPtr lParam)
     {
       if (code >= 0 && modalHit && ready)
@@ -517,10 +555,17 @@ namespace ShortDeck
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
-      if (hook != IntPtr.Zero)
+      UnhookMouse();
+      if (tray != null)
       {
-        UnhookWindowsHookEx(hook);
-        hook = IntPtr.Zero;
+        tray.Visible = false;
+        tray.Dispose();
+        tray = null;
+      }
+      if (trayIcon != null)
+      {
+        trayIcon.Dispose();
+        trayIcon = null;
       }
       base.OnFormClosed(e);
     }
@@ -652,30 +697,123 @@ namespace ShortDeck
       catch { }
     }
 
+    void CreateTray()
+    {
+      trayIcon = LoadTrayIcon();
+      startupItem = new ToolStripMenuItem("Start with Windows", null, (sender, args) =>
+      {
+        SetStartup(!IsStartup());
+        SyncTrayStartup();
+        Post(new { op = "startup", enabled = IsStartup() });
+      });
+      exitItem = new ToolStripMenuItem("Exit", null, (sender, args) => Close());
+      var menu = new ContextMenuStrip();
+      menu.Items.Add(startupItem);
+      menu.Items.Add(exitItem);
+      tray = new NotifyIcon
+      {
+        Icon = trayIcon,
+        Text = "ShortDeck",
+        Visible = true,
+        ContextMenuStrip = menu
+      };
+      tray.MouseClick += (sender, args) =>
+      {
+        if (args.Button != MouseButtons.Left) return;
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        Show();
+        SetForegroundWindow(Handle);
+      };
+      RefreshStartup();
+      SyncTrayStartup();
+    }
+
+    static Icon LoadTrayIcon()
+    {
+      try
+      {
+        var path = ExePath();
+        var extracted = string.IsNullOrEmpty(path) ? null : Icon.ExtractAssociatedIcon(path);
+        if (extracted != null) return extracted;
+      }
+      catch (ArgumentException) { }
+      return (Icon)SystemIcons.Application.Clone();
+    }
+
+    void ApplyTrayLanguage(string lang)
+    {
+      bool ko = lang == "ko";
+      if (startupItem != null) startupItem.Text = ko ? "시작 프로그램" : "Start with Windows";
+      if (exitItem != null) exitItem.Text = ko ? "종료" : "Exit";
+    }
+
+    void SyncTrayStartup()
+    {
+      if (startupItem != null) startupItem.Checked = IsStartup();
+    }
+
+    static string ExePath()
+    {
+      var path = Environment.ProcessPath;
+      if (string.IsNullOrEmpty(path)) path = Application.ExecutablePath;
+      return path;
+    }
+
+    static string StartupCommand()
+    {
+      return "\"" + ExePath() + "\"";
+    }
+
+    static bool IsStartup()
+    {
+      using var key = Registry.CurrentUser.OpenSubKey(RunKey, false);
+      var value = key == null ? null : key.GetValue(RunName) as string;
+      return !string.IsNullOrEmpty(value) && string.Equals(value.Trim(), StartupCommand(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    static void SetStartup(bool enable)
+    {
+      using var key = Registry.CurrentUser.CreateSubKey(RunKey);
+      if (key == null) return;
+      if (enable) key.SetValue(RunName, StartupCommand());
+      else key.DeleteValue(RunName, false);
+    }
+
+    static void RefreshStartup()
+    {
+      using var key = Registry.CurrentUser.OpenSubKey(RunKey, true);
+      if (key == null) return;
+      var value = key.GetValue(RunName) as string;
+      if (string.IsNullOrEmpty(value)) return;
+      var command = StartupCommand();
+      if (!string.Equals(value.Trim(), command, StringComparison.OrdinalIgnoreCase)) key.SetValue(RunName, command);
+    }
+
     void HandleHost(string op, string id, string kind, string target)
     {
       if (op == "pick")
       {
-        if (kind == "folder")
-        {
-          using var dialog = new FolderBrowserDialog();
-          if (dialog.ShowDialog(this) != DialogResult.OK || string.IsNullOrEmpty(dialog.SelectedPath))
-          {
-            Post(new { id, ok = true, cancelled = true });
-            return;
-          }
-          Post(new { id, ok = true, path = dialog.SelectedPath, name = Path.GetFileName(dialog.SelectedPath) });
-          return;
-        }
-        using var file = new OpenFileDialog();
-        file.Filter = "All files|*.*";
-        file.CheckFileExists = true;
-        if (file.ShowDialog(this) != DialogResult.OK || string.IsNullOrEmpty(file.FileName))
+        string[] picked = null;
+        UnhookMouse();
+        try { picked = ShellDialog.Show(Handle, kind == "folder"); }
+        finally { HookMouse(); }
+        if (picked == null || picked.Length == 0)
         {
           Post(new { id, ok = true, cancelled = true });
           return;
         }
-        Post(new { id, ok = true, path = file.FileName, name = Path.GetFileName(file.FileName) });
+        var entries = new List<string>();
+        foreach (var itemPath in picked)
+        {
+          if (!string.IsNullOrWhiteSpace(itemPath)) entries.Add(itemPath);
+        }
+        if (entries.Count == 0)
+        {
+          Post(new { id, ok = true, cancelled = true });
+          return;
+        }
+        var described = entries.ConvertAll(itemPath => new { path = itemPath, name = Path.GetFileName(itemPath) });
+        Post(new { id, ok = true, path = described[0].path, name = described[0].name, paths = described });
         return;
       }
       if (string.IsNullOrWhiteSpace(target) || (!File.Exists(target) && !Directory.Exists(target)))
@@ -814,6 +952,9 @@ namespace ShortDeck
     [DllImport("user32.dll")]
     static extern bool AllowSetForegroundWindow(int processId);
 
+    [DllImport("user32.dll")]
+    static extern bool SetForegroundWindow(IntPtr hwnd);
+
     [DllImport("d3d11.dll")]
     static extern int D3D11CreateDevice(IntPtr adapter, int driverType, IntPtr software, uint flags, IntPtr levels, uint levelCount, uint sdkVersion, out IntPtr device, out int featureLevel, out IntPtr context);
 
@@ -882,5 +1023,137 @@ namespace ShortDeck
     [DllImport("user32.dll")] static extern IntPtr SetCursor(IntPtr cursor);
     [DllImport("user32.dll", EntryPoint = "CopyIcon")] static extern IntPtr CopyIcon(IntPtr cursor);
     [DllImport("user32.dll")] static extern bool DestroyCursor(IntPtr cursor);
+  }
+
+  internal static class ShellDialog
+  {
+    const uint ForceFileSystem = 0x40;
+    const uint AllowMultiSelect = 0x200;
+    const uint PathMustExist = 0x800;
+    const uint FileMustExist = 0x1000;
+    const uint PickFolders = 0x20;
+    const uint FileSystemPath = 0x80058000;
+    const int Cancelled = unchecked((int)0x800704C7);
+
+    public static void Warm()
+    {
+      var thread = new Thread(() =>
+      {
+        try
+        {
+          var dialog = (IFileOpenDialog)new FileOpenDialog();
+          dialog.GetOptions(out uint options);
+          dialog.SetOptions(options | ForceFileSystem);
+          Marshal.ReleaseComObject(dialog);
+        }
+        catch (COMException) { }
+        catch (InvalidCastException) { }
+      });
+      thread.SetApartmentState(ApartmentState.STA);
+      thread.IsBackground = true;
+      thread.Start();
+    }
+
+    public static string[] Show(IntPtr owner, bool folders)
+    {
+      var dialog = (IFileOpenDialog)new FileOpenDialog();
+      try
+      {
+        dialog.GetOptions(out uint options);
+        options |= ForceFileSystem | AllowMultiSelect | PathMustExist;
+        options |= folders ? PickFolders : FileMustExist;
+        dialog.SetOptions(options);
+        int hr = dialog.Show(owner);
+        if (hr == Cancelled) return null;
+        if (hr < 0) Marshal.ThrowExceptionForHR(hr);
+        dialog.GetResults(out var items);
+        try
+        {
+          items.GetCount(out uint count);
+          var paths = new List<string>();
+          for (uint i = 0; i < count; i++)
+          {
+            items.GetItemAt(i, out var item);
+            try
+            {
+              item.GetDisplayName(FileSystemPath, out IntPtr name);
+              if (name != IntPtr.Zero)
+              {
+                var text = Marshal.PtrToStringUni(name);
+                Marshal.FreeCoTaskMem(name);
+                if (!string.IsNullOrWhiteSpace(text)) paths.Add(text);
+              }
+            }
+            finally { Marshal.ReleaseComObject(item); }
+          }
+          return paths.ToArray();
+        }
+        finally { Marshal.ReleaseComObject(items); }
+      }
+      finally { Marshal.ReleaseComObject(dialog); }
+    }
+
+    [ComImport]
+    [Guid("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7")]
+    class FileOpenDialog { }
+
+    [ComImport]
+    [Guid("d57c7288-d4ad-4768-be02-9d969532d960")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IFileOpenDialog
+    {
+      [PreserveSig] int Show(IntPtr parent);
+      void SetFileTypes(uint count, IntPtr specs);
+      void SetFileTypeIndex(uint index);
+      void GetFileTypeIndex(out uint index);
+      void Advise(IntPtr events, out uint cookie);
+      void Unadvise(uint cookie);
+      void SetOptions(uint options);
+      void GetOptions(out uint options);
+      void SetDefaultFolder(IntPtr item);
+      void SetFolder(IntPtr item);
+      void GetFolder(out IntPtr item);
+      void GetCurrentSelection(out IntPtr item);
+      void SetFileName([MarshalAs(UnmanagedType.LPWStr)] string name);
+      void GetFileName(out IntPtr name);
+      void SetTitle([MarshalAs(UnmanagedType.LPWStr)] string title);
+      void SetOkButtonLabel([MarshalAs(UnmanagedType.LPWStr)] string text);
+      void SetFileNameLabel([MarshalAs(UnmanagedType.LPWStr)] string label);
+      void GetResult(out IShellItem item);
+      void AddPlace(IntPtr item, int fdap);
+      void SetDefaultExtension([MarshalAs(UnmanagedType.LPWStr)] string extension);
+      void Close(int hr);
+      void SetClientGuid(ref Guid guid);
+      void ClearClientData();
+      void SetFilter(IntPtr filter);
+      void GetResults(out IShellItemArray items);
+      void GetSelectedItems(out IShellItemArray items);
+    }
+
+    [ComImport]
+    [Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IShellItem
+    {
+      void BindToHandler(IntPtr bindCtx, ref Guid handler, ref Guid iid, out IntPtr result);
+      void GetParent(out IShellItem parent);
+      void GetDisplayName(uint form, out IntPtr name);
+      void GetAttributes(uint mask, out uint attributes);
+      void Compare(IShellItem other, uint hint, out int order);
+    }
+
+    [ComImport]
+    [Guid("b63ea76d-1f85-456f-a19c-48159efa858b")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IShellItemArray
+    {
+      void BindToHandler(IntPtr bindCtx, ref Guid handler, ref Guid iid, out IntPtr result);
+      void GetPropertyStore(int flags, ref Guid iid, out IntPtr store);
+      void GetPropertyDescriptionList(ref Guid key, ref Guid iid, out IntPtr list);
+      void GetAttributes(int flags, uint mask, out uint attributes);
+      void GetCount(out uint count);
+      void GetItemAt(uint index, out IShellItem item);
+      void EnumItems(out IntPtr enumerator);
+    }
   }
 }

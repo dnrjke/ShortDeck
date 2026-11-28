@@ -15,8 +15,9 @@ Windows 10 or later is enough. Current Windows already includes the WebView2 run
 ## Features
 
 - Drag the card across monitors. The point under the cursor stays put when the display scale changes.
-- Right-click for edit mode, a dark theme, opacity, background-only opacity, English or Korean, and close.
-- Add files and folders, rename them, reorder rows, and open them the same way File Explorer does.
+- Right-click for edit mode, a dark theme, opacity, background-only opacity, English or Korean, starting with Windows, and close.
+- The widget stays in the notification area instead of on the taskbar.
+- Add files and folders, reorder rows, and open them the same way File Explorer does. Renaming changes only the label on the widget. The file or folder on disk keeps its name, and opening still uses the original path.
 - The window position and options come back the next time the widget opens.
 - Click anywhere outside an open menu to close it.
 

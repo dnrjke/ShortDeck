@@ -52,9 +52,10 @@ function Show-Pick($kind, [IntPtr]$owner) {
   $dialog = New-Object System.Windows.Forms.OpenFileDialog
   $dialog.Filter = "All files|*.*"
   $dialog.CheckFileExists = $true
+  $dialog.Multiselect = $true
   $result = if ($owner -ne [IntPtr]::Zero) { $dialog.ShowDialog((New-Object Owner $owner)) } else { $dialog.ShowDialog() }
   if ($result -ne [System.Windows.Forms.DialogResult]::OK) { return $null }
-  return $dialog.FileName
+  return ,@($dialog.FileNames)
 }
 
 while ($true) {
@@ -69,9 +70,16 @@ while ($true) {
       "pick" {
         $kind = "file"
         if ($msg.kind) { $kind = [string]$msg.kind }
-        $picked = Show-Pick $kind (Get-Owner)
-        if (-not $picked) { Send-Reply $id @{ cancelled = $true } }
-        else { Send-Reply $id @{ path = [string]$picked } }
+        $picked = @(Show-Pick $kind (Get-Owner) | Where-Object { $_ })
+        if ($picked.Count -eq 0) { Send-Reply $id @{ cancelled = $true } }
+        else {
+          $items = foreach ($entry in $picked) {
+            $text = [string]$entry
+            @{ path = $text; name = [IO.Path]::GetFileName($text) }
+          }
+          $first = @($items)[0]
+          Send-Reply $id @{ path = $first.path; name = $first.name; paths = @($items) }
+        }
       }
       "open" {
         $target = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String([string]$msg.path))

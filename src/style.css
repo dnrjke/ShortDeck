@@ -280,14 +280,33 @@ body.embedded .widget {
   color: #ff3b30;
 }
 
-.menu-label {
-  padding: 7px 12px 1px;
+.menu button.lang {
+  gap: 8px;
+  margin-top: 1px;
+  padding: 2px 12px 3px;
   color: #8e8e93;
   font: 11px/14px "Segoe UI", sans-serif;
 }
 
-.menu.dark .menu-label {
+.menu button.lang:hover {
+  background: rgba(0, 0, 0, 0.04);
+}
+
+.menu.dark button.lang {
   color: #98989d;
+}
+
+.menu.dark button.lang:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.menu-value {
+  margin-left: auto;
+  color: #1c1c1e;
+}
+
+.menu.dark .menu-value {
+  color: #f2f2f7;
 }
 
 .slider {
