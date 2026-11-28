@@ -2,3 +2,6 @@ node_modules/
 dist/
 host/bin/
 host/obj/
+host/app.zip
+host/webview2-setup.exe
+release/

@@ -1,8 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.IO.Compression;
+using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -128,11 +132,13 @@ namespace ShortDeck
       var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ShortDeck", "webview2");
       Directory.CreateDirectory(folder);
       MigrateStorage(folder);
-      if (!await WaitForPort())
+      var appFolder = PrepareApp();
+      if (appFolder == null && !await WaitForPort())
       {
         Fail(new Exception("로컬 서버(127.0.0.1:4741)가 열리지 않았습니다."));
         return;
       }
+      EnsureWebView2();
 
       CreateComposition();
       var options = new CoreWebView2EnvironmentOptions("--disable-features=ElasticOverscroll");
@@ -159,7 +165,12 @@ namespace ShortDeck
       {
         if (!args.IsSuccess) BeginInvoke(new Action(() => Fail(new Exception("위젯 페이지를 열지 못했습니다."))));
       };
-      web.Navigate("http://127.0.0.1:4741/?app=1");
+      if (appFolder != null)
+      {
+        web.SetVirtualHostNameToFolderMapping("shortdeck.local", appFolder, CoreWebView2HostResourceAccessKind.Allow);
+        web.Navigate("https://shortdeck.local/index.html?app=1");
+      }
+      else web.Navigate("http://127.0.0.1:4741/?app=1");
       MoveFocus(CoreWebView2MoveFocusReason.Programmatic);
       ready = true;
     }
@@ -210,6 +221,14 @@ namespace ShortDeck
         if (op == "close")
         {
           Close();
+          return;
+        }
+        if (op == "pick" || op == "open")
+        {
+          string id = JsonText(root, "id");
+          string kind = JsonText(root, "kind");
+          string target = JsonText(root, "path");
+          BeginInvoke(new Action(() => HandleHost(op, id, kind, target)));
           return;
         }
         if (op != "fit" || dragging) return;
@@ -633,6 +652,88 @@ namespace ShortDeck
       catch { }
     }
 
+    void HandleHost(string op, string id, string kind, string target)
+    {
+      if (op == "pick")
+      {
+        if (kind == "folder")
+        {
+          using var dialog = new FolderBrowserDialog();
+          if (dialog.ShowDialog(this) != DialogResult.OK || string.IsNullOrEmpty(dialog.SelectedPath))
+          {
+            Post(new { id, ok = true, cancelled = true });
+            return;
+          }
+          Post(new { id, ok = true, path = dialog.SelectedPath, name = Path.GetFileName(dialog.SelectedPath) });
+          return;
+        }
+        using var file = new OpenFileDialog();
+        file.Filter = "All files|*.*";
+        file.CheckFileExists = true;
+        if (file.ShowDialog(this) != DialogResult.OK || string.IsNullOrEmpty(file.FileName))
+        {
+          Post(new { id, ok = true, cancelled = true });
+          return;
+        }
+        Post(new { id, ok = true, path = file.FileName, name = Path.GetFileName(file.FileName) });
+        return;
+      }
+      if (string.IsNullOrWhiteSpace(target) || (!File.Exists(target) && !Directory.Exists(target)))
+      {
+        Post(new { id, ok = false, error = "missing" });
+        return;
+      }
+      var dir = Path.GetDirectoryName(target);
+      AllowSetForegroundWindow(-1);
+      long code = (long)ShellExecute(Handle, "open", target, null, string.IsNullOrEmpty(dir) ? null : dir, 1);
+      Post(new { id, ok = code > 32, error = code > 32 ? null : "shell-" + code });
+    }
+
+    static string PrepareApp()
+    {
+      var assembly = Assembly.GetExecutingAssembly();
+      using var stream = assembly.GetManifestResourceStream("ShortDeck.app.zip");
+      if (stream == null) return null;
+      using var memory = new MemoryStream();
+      stream.CopyTo(memory);
+      string hash;
+      using (var sha = SHA256.Create()) hash = Convert.ToHexString(sha.ComputeHash(memory.ToArray()));
+      var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ShortDeck", "www");
+      var stamp = Path.Combine(root, ".stamp");
+      if (!File.Exists(stamp) || File.ReadAllText(stamp) != hash)
+      {
+        if (Directory.Exists(root)) Directory.Delete(root, true);
+        Directory.CreateDirectory(root);
+        memory.Position = 0;
+        ZipFile.ExtractToDirectory(memory, root);
+        File.WriteAllText(stamp, hash);
+      }
+      return root;
+    }
+
+    static void EnsureWebView2()
+    {
+      try
+      {
+        if (!string.IsNullOrEmpty(CoreWebView2Environment.GetAvailableBrowserVersionString())) return;
+      }
+      catch (WebView2RuntimeNotFoundException) { }
+      var assembly = Assembly.GetExecutingAssembly();
+      using var stream = assembly.GetManifestResourceStream("ShortDeck.webview2.setup.exe");
+      if (stream == null) throw new InvalidOperationException("Microsoft Edge WebView2 Runtime이 필요합니다.");
+      var setup = Path.Combine(Path.GetTempPath(), "ShortDeck-WebView2Setup.exe");
+      using (var file = File.Create(setup)) stream.CopyTo(file);
+      using var proc = Process.Start(new ProcessStartInfo
+      {
+        FileName = setup,
+        Arguments = "/silent /install",
+        UseShellExecute = true
+      });
+      if (proc == null) throw new InvalidOperationException("WebView2 설치를 시작하지 못했습니다.");
+      proc.WaitForExit();
+      CoreWebView2Environment.GetAvailableBrowserVersionString();
+    }
+
     static async Task<bool> WaitForPort()
     {
       for (var i = 0; i < 50; i++)
@@ -652,6 +753,11 @@ namespace ShortDeck
     static double Num(JsonElement root, string name, double fallback = 0)
     {
       return root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number ? value.GetDouble() : fallback;
+    }
+
+    static string JsonText(JsonElement root, string name)
+    {
+      return root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
     }
 
     static POINT PointFromLParam(IntPtr lParam)
@@ -701,6 +807,12 @@ namespace ShortDeck
     {
       [PreserveSig] int SetRoot(IntPtr visual);
     }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "ShellExecuteW")]
+    static extern IntPtr ShellExecute(IntPtr hwnd, string operation, string file, string parameters, string directory, int show);
+
+    [DllImport("user32.dll")]
+    static extern bool AllowSetForegroundWindow(int processId);
 
     [DllImport("d3d11.dll")]
     static extern int D3D11CreateDevice(IntPtr adapter, int driverType, IntPtr software, uint flags, IntPtr levels, uint levelCount, uint sdkVersion, out IntPtr device, out int featureLevel, out IntPtr context);

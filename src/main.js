@@ -152,7 +152,27 @@ function save() {
   }));
 }
 
+const hostPending = new Map();
+
+function hostCall(op, body) {
+  const id = uid();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      hostPending.delete(id);
+      resolve({ ok: false, error: "timeout" });
+    }, 120000);
+    hostPending.set(id, (message) => {
+      clearTimeout(timer);
+      resolve(message);
+    });
+    window.chrome.webview.postMessage(Object.assign({ op, id }, body || {}));
+  });
+}
+
 async function post(url, body) {
+  if (embedded && (url === "/api/pick" || url === "/api/open")) {
+    return hostCall(url === "/api/pick" ? "pick" : "open", body);
+  }
   try {
     const response = await fetch(url, {
       method: "POST",
@@ -833,6 +853,12 @@ if (embedded) {
   window.chrome.webview.addEventListener("message", (event) => {
     const msg = event.data;
     if (!msg) return;
+    if (msg.id && hostPending.has(msg.id)) {
+      const resolve = hostPending.get(msg.id);
+      hostPending.delete(msg.id);
+      resolve(msg);
+      return;
+    }
     if (msg.op === "dismiss") {
       closeMenu();
       return;

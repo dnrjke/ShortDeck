@@ -6,6 +6,12 @@ A frameless Windows desktop widget for pinning files and folders. Rounded corner
 
 ![A file pinned on the widget](docs/file.png)
 
+## Download
+
+The [latest release](https://github.com/dnrjke/ShortDeck/releases/latest) has `ShortDeck.exe`. Open that file. It does not need Node.js or a .NET install.
+
+Windows 10 or later is enough. Current Windows already includes the WebView2 runtime through Microsoft Edge. If it is missing, the program installs it.
+
 ## Features
 
 - Drag the card across monitors. The point under the cursor stays put when the display scale changes.
@@ -14,14 +20,14 @@ A frameless Windows desktop widget for pinning files and folders. Rounded corner
 - The window position and options come back the next time the widget opens.
 - Click anywhere outside an open menu to close it.
 
-## Requirements
+## Requirements for a source build
 
 - Windows 10 or later
 - [Node.js](https://nodejs.org/)
 - [.NET 9 SDK](https://dotnet.microsoft.com/download)
 - Microsoft Edge WebView2 Runtime, which current versions of Edge already include
 
-## Run
+## Build from source
 
 Double-click `start.bat` in the project folder.
 

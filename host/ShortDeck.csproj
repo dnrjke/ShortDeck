@@ -9,8 +9,17 @@
     <AssemblyName>ShortDeck</AssemblyName>
     <RootNamespace>ShortDeck</RootNamespace>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <Version>0.1.0</Version>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(BundleApp)' == 'true'">
+    <EmbeddedResource Include="app.zip">
+      <LogicalName>ShortDeck.app.zip</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="webview2-setup.exe" Condition="Exists('webview2-setup.exe')">
+      <LogicalName>ShortDeck.webview2.setup.exe</LogicalName>
+    </EmbeddedResource>
   </ItemGroup>
 </Project>
