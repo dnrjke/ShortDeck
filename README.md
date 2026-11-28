@@ -4,11 +4,13 @@ A frameless Windows desktop widget for pinning files and folders. Rounded corner
 
 ![ShortDeck on the desktop](docs/preview.png)
 
+![A file pinned on the widget](docs/file.png)
+
 ## Features
 
 - Drag the card across monitors. The point under the cursor stays put when the display scale changes.
 - Right-click for edit mode, a dark theme, opacity, background-only opacity, English or Korean, and close.
-- Add files and folders, rename them, reorder rows, and open them from the widget.
+- Add files and folders, rename them, reorder rows, and open them the same way File Explorer does.
 - The window position and options come back the next time the widget opens.
 - Click anywhere outside an open menu to close it.
 

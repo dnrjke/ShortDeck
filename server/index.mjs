@@ -16,6 +16,18 @@ const types = {
   ".json": "application/json"
 };
 
+const openCommand = Buffer.from(`
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public class ShortDeckShell {
+  [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+  public static extern IntPtr ShellExecute(IntPtr hwnd, string operation, string file, string parameters, string directory, int show);
+}
+"@
+[ShortDeckShell]::ShellExecute([IntPtr]::Zero, "open", $env:SHORTDECK_TARGET, $null, $null, 1) | Out-Null
+`, "utf16le").toString("base64");
+
 const host = startHost();
 
 function startHost() {
@@ -93,11 +105,17 @@ function openTarget(filePath, kind) {
     return { ok: true };
   }
   if (!stat.isFile()) return { ok: false, error: "not-file" };
-  spawn("cmd.exe", ["/d", "/s", "/c", `start "" "${resolved}"`], {
-    cwd: path.dirname(resolved),
+  // ShellExecute "open" is the same action as a double-click in File Explorer.
+  spawn("powershell.exe", [
+    "-NoProfile",
+    "-NonInteractive",
+    "-WindowStyle", "Hidden",
+    "-EncodedCommand", openCommand
+  ], {
     detached: true,
     stdio: "ignore",
-    windowsHide: true
+    windowsHide: true,
+    env: { ...process.env, SHORTDECK_TARGET: resolved }
   }).unref();
   return { ok: true };
 }
