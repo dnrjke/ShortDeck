@@ -638,8 +638,7 @@ function onUp(event) {
 
 function onGestureMove(event) {
   if (!gesture || event.pointerId !== gesture.pointerId || gesture.sent) return;
-  const moved = Math.hypot(event.clientX - gesture.clientX, event.clientY - gesture.clientY) >= 4
-    || Math.hypot(event.screenX - gesture.startX, event.screenY - gesture.startY) >= 4;
+  const moved = Math.hypot(event.clientX - gesture.clientX, event.clientY - gesture.clientY) >= 4;
   if (!moved) return;
   gesture.moved = true;
   if (!embedded) return;

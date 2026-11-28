@@ -16,18 +16,6 @@ const types = {
   ".json": "application/json"
 };
 
-const openCommand = Buffer.from(`
-Add-Type -TypeDefinition @"
-using System;
-using System.Runtime.InteropServices;
-public class ShortDeckShell {
-  [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
-  public static extern IntPtr ShellExecute(IntPtr hwnd, string operation, string file, string parameters, string directory, int show);
-}
-"@
-[ShortDeckShell]::ShellExecute([IntPtr]::Zero, "open", $env:SHORTDECK_TARGET, $null, $null, 1) | Out-Null
-`, "utf16le").toString("base64");
-
 const host = startHost();
 
 function startHost() {
@@ -93,31 +81,16 @@ function readJson(req) {
   });
 }
 
-function openTarget(filePath, kind) {
+async function openTarget(filePath) {
   const resolved = path.resolve(String(filePath || ""));
-  if (!path.isAbsolute(resolved) || resolved.includes('"') || !fs.existsSync(resolved)) {
+  if (!path.isAbsolute(resolved) || !fs.existsSync(resolved)) {
     return { ok: false, error: "missing" };
   }
-  const stat = fs.statSync(resolved);
-  if (kind === "folder") {
-    if (!stat.isDirectory()) return { ok: false, error: "not-folder" };
-    spawn("explorer.exe", [resolved], { detached: true, stdio: "ignore" }).unref();
-    return { ok: true };
-  }
-  if (!stat.isFile()) return { ok: false, error: "not-file" };
-  // ShellExecute "open" is the same action as a double-click in File Explorer.
-  spawn("powershell.exe", [
-    "-NoProfile",
-    "-NonInteractive",
-    "-WindowStyle", "Hidden",
-    "-EncodedCommand", openCommand
-  ], {
-    detached: true,
-    stdio: "ignore",
-    windowsHide: true,
-    env: { ...process.env, SHORTDECK_TARGET: resolved }
-  }).unref();
-  return { ok: true };
+  // UTF-16 base64 stays ASCII on the console, so the system code page never
+  // touches the path. The helper calls ShellExecuteW, the same open as Explorer.
+  const payload = Buffer.from(resolved, "utf16le").toString("base64");
+  const result = await host.call("open", { path: payload }, 20000);
+  return result && result.ok ? { ok: true } : { ok: false, error: (result && result.error) || "open-failed" };
 }
 
 async function handleApi(req, res, url) {
@@ -133,7 +106,7 @@ async function handleApi(req, res, url) {
     return;
   }
   if (url.pathname === "/api/open") {
-    send(res, 200, openTarget(body.path, body.kind));
+    send(res, 200, await openTarget(body.path));
     return;
   }
   send(res, 404, { ok: false });

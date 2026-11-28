@@ -4,6 +4,16 @@ $utf8 = New-Object System.Text.UTF8Encoding $false
 [Console]::OutputEncoding = $utf8
 
 Add-Type -AssemblyName System.Windows.Forms
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public class ShortDeckShell {
+  [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+  public static extern IntPtr ShellExecute(IntPtr hwnd, string operation, string file, string parameters, string directory, int show);
+  [DllImport("user32.dll")]
+  public static extern bool AllowSetForegroundWindow(int processId);
+}
+"@
 Add-Type -ReferencedAssemblies System.Windows.Forms -TypeDefinition @"
 using System;
 using System.Windows.Forms;
@@ -62,6 +72,16 @@ while ($true) {
         $picked = Show-Pick $kind (Get-Owner)
         if (-not $picked) { Send-Reply $id @{ cancelled = $true } }
         else { Send-Reply $id @{ path = [string]$picked } }
+      }
+      "open" {
+        $target = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String([string]$msg.path))
+        if (-not (Test-Path -LiteralPath $target)) { throw "missing" }
+        $dir = [IO.Path]::GetDirectoryName($target)
+        if ([string]::IsNullOrEmpty($dir)) { $dir = $null }
+        [void][ShortDeckShell]::AllowSetForegroundWindow(-1)
+        $code = [int64][ShortDeckShell]::ShellExecute([IntPtr]::Zero, "open", $target, $null, $dir, 1)
+        if ($code -le 32) { throw "shell-$code" }
+        Send-Reply $id @{}
       }
       default { throw "unknown-op" }
     }
