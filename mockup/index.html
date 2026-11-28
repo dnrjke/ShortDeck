@@ -1,0 +1,805 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ShortDeck 목업</title>
+  <style>
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      min-height: 100%;
+    }
+
+    body {
+      min-height: 100vh;
+      min-width: 100%;
+      width: max-content;
+      padding: 36px;
+      background: #5c676e;
+      font-family: "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body.dragging,
+    body.dragging * {
+      cursor: grabbing !important;
+    }
+
+    .widget {
+      position: relative;
+      width: max-content;
+      min-width: 148px;
+      min-height: 64px;
+      padding: 12px 12px 14px;
+      background: #ffffff;
+      border: 1px solid rgba(0, 0, 0, 0.06);
+      border-radius: 18px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.18);
+      color: #1c1c1e;
+      user-select: none;
+    }
+
+    .widget.editing {
+      border-color: #007aff;
+      touch-action: none;
+    }
+
+    .widget.dark {
+      background: #1c1c1e;
+      border-color: rgba(255, 255, 255, 0.08);
+      color: #f2f2f7;
+    }
+
+    .widget.dark.editing {
+      border-color: #0a84ff;
+    }
+
+    .group + .group {
+      margin-top: 18px;
+    }
+
+    .group.is-dragging,
+    .row.is-dragging {
+      display: none;
+    }
+
+    .section-label,
+    .row {
+      display: flex;
+      align-items: center;
+      width: 100%;
+      margin: 0;
+      border: 0;
+      background: transparent;
+      font-family: inherit;
+      text-align: left;
+      cursor: inherit;
+    }
+
+    .section-label {
+      gap: 8px;
+      height: 22px;
+      margin-bottom: 2px;
+      padding: 0;
+      color: #8e8e93;
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 16px;
+    }
+
+    .widget.editing .section-label,
+    .widget.editing .row {
+      cursor: grab;
+    }
+
+    .widget:not(.editing) .row {
+      cursor: pointer;
+    }
+
+    .widget.dark .section-label {
+      color: #98989d;
+    }
+
+    .rule {
+      flex: 1 0 20px;
+      height: 1px;
+      background: #d8d8dc;
+      pointer-events: none;
+    }
+
+    .widget.dark .rule {
+      background: #48484a;
+    }
+
+    .row {
+      min-height: 36px;
+      padding: 0 8px;
+      border-radius: 8px;
+      color: inherit;
+      font-size: 15px;
+      font-weight: 400;
+      line-height: 20px;
+    }
+
+    .row:hover {
+      background: #f2f2f7;
+    }
+
+    .widget.dark .row:hover {
+      background: #2c2c2e;
+    }
+
+    .row:active {
+      background: #e8e8ed;
+    }
+
+    .widget.dark .row:active {
+      background: #3a3a3c;
+    }
+
+    .row .name {
+      flex: 1 0 auto;
+      white-space: nowrap;
+    }
+
+    .section-label .name {
+      flex: 0 0 auto;
+      white-space: nowrap;
+    }
+
+    .mark {
+      flex: none;
+      margin-left: 8px;
+      color: #8e8e93;
+      pointer-events: none;
+    }
+
+    .widget.dark .mark {
+      color: #98989d;
+    }
+
+    .name-input {
+      margin: 0;
+      padding: 0;
+      border: 0;
+      border-bottom: 1px solid #007aff;
+      border-radius: 0;
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      line-height: inherit;
+      outline: none;
+      user-select: text;
+      cursor: text;
+    }
+
+    .widget.dark .name-input {
+      border-bottom-color: #0a84ff;
+    }
+
+    .insert {
+      display: none;
+      position: absolute;
+      left: 10px;
+      right: 10px;
+      height: 2px;
+      margin-top: -1px;
+      border-radius: 1px;
+      background: #007aff;
+      pointer-events: none;
+      z-index: 2;
+    }
+
+    .widget.dark .insert {
+      background: #0a84ff;
+    }
+
+    .menu {
+      position: fixed;
+      z-index: 50;
+      min-width: 168px;
+      padding: 4px 0;
+      background: #ffffff;
+      color: #1c1c1e;
+      border: 1px solid rgba(0, 0, 0, 0.08);
+      border-radius: 12px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.18);
+    }
+
+    .menu[hidden] {
+      display: none !important;
+    }
+
+    .menu.dark {
+      background: #2c2c2e;
+      color: #f2f2f7;
+      border-color: rgba(255, 255, 255, 0.08);
+    }
+
+    .menu button {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      width: 100%;
+      margin: 0;
+      padding: 7px 12px;
+      border: 0;
+      background: none;
+      color: inherit;
+      font: 13px/18px "Segoe UI", sans-serif;
+      text-align: left;
+      cursor: default;
+    }
+
+    .menu button:hover {
+      background: #f2f2f7;
+    }
+
+    .menu.dark button:hover {
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    .menu button.danger {
+      color: #ff3b30;
+    }
+
+    .sep {
+      height: 1px;
+      margin: 4px 8px;
+      background: #ececf0;
+    }
+
+    .menu.dark .sep {
+      background: #48484a;
+    }
+
+    .tick {
+      width: 8px;
+      height: 5px;
+      margin-left: auto;
+      border-left: 1.5px solid currentColor;
+      border-bottom: 1.5px solid currentColor;
+      transform: rotate(-45deg) translateY(-1px);
+    }
+
+    .ghost {
+      position: fixed;
+      z-index: 40;
+      margin: 0 !important;
+      pointer-events: none;
+      opacity: 0.96;
+      background: #ffffff;
+      border-radius: 12px;
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.2);
+    }
+
+    .ghost.dark {
+      background: #1c1c1e;
+      color: #f2f2f7;
+    }
+
+    .ghost.dark .section-label {
+      color: #98989d;
+    }
+
+    .ghost.dark .row {
+      color: #f2f2f7;
+    }
+
+    .ghost.dark .rule {
+      background: #48484a;
+    }
+
+    #measure {
+      position: fixed;
+      left: -9999px;
+      top: 0;
+      white-space: pre;
+      font-family: "Segoe UI", sans-serif;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="widget" class="widget"></div>
+  <div id="menu" class="menu" hidden></div>
+  <span id="measure" aria-hidden="true"></span>
+
+  <script>
+    const KEY = "shortdeck-mockup-v3";
+    const folderSvg = '<svg class="mark" viewBox="0 0 16 13" width="15" height="12" aria-hidden="true"><path fill="currentColor" d="M1 3.1c0-.6.5-1.1 1.1-1.1h3.2L6.6 3.4h7.3c.6 0 1.1.5 1.1 1.1v6.3c0 .6-.5 1.1-1.1 1.1H2.1c-.6 0-1.1-.5-1.1-1.1V3.1z"/></svg>';
+
+    const widget = document.getElementById("widget");
+    const menu = document.getElementById("menu");
+    const measure = document.getElementById("measure");
+
+    function uid() {
+      return Math.random().toString(36).slice(2, 9);
+    }
+
+    function defaults() {
+      return {
+        dark: false,
+        sections: [
+          {
+            id: uid(),
+            name: "작업",
+            items: [
+              { id: uid(), name: "개발 서버 재시작", kind: "file" },
+              { id: uid(), name: "로그 비우기", kind: "file" },
+              { id: uid(), name: "백업", kind: "file" }
+            ]
+          },
+          {
+            id: uid(),
+            name: "폴더",
+            items: [
+              { id: uid(), name: "프로젝트", kind: "folder" },
+              { id: uid(), name: "다운로드", kind: "folder" }
+            ]
+          }
+        ]
+      };
+    }
+
+    function load() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(KEY) || "null");
+        if (saved && Array.isArray(saved.sections)) {
+          saved.sections.forEach((section) => {
+            if (!Array.isArray(section.items)) section.items = [];
+          });
+          return saved;
+        }
+      } catch (error) {
+        /* 저장된 목록이 깨져 있으면 처음 목록을 쓴다 */
+      }
+      return defaults();
+    }
+
+    const stored = load();
+    const state = {
+      dark: !!stored.dark,
+      sections: stored.sections,
+      editing: false,
+      rename: null,
+      menu: null,
+      committing: false
+    };
+
+    let pointer = null;
+
+    function save() {
+      localStorage.setItem(KEY, JSON.stringify({
+        dark: state.dark,
+        sections: state.sections
+      }));
+    }
+
+    function esc(value) {
+      return String(value).replace(/[&<>"']/g, (char) => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;"
+      }[char]));
+    }
+
+    function findSection(id) {
+      return state.sections.find((section) => section.id === id);
+    }
+
+    function renderWidget() {
+      widget.classList.toggle("dark", state.dark);
+      widget.classList.toggle("editing", state.editing);
+      widget.innerHTML = '<div class="insert" id="insert"></div>' + sectionsHtml();
+      fit();
+      bindRenameInput();
+    }
+
+    function sectionsHtml() {
+      return state.sections.map((section) => {
+        const headerName = nameHtml(section.name, state.rename && state.rename.sectionId === section.id && !state.rename.itemId);
+        const items = section.items.map((item) => {
+          const renaming = state.rename && state.rename.itemId === item.id;
+          const icon = item.kind === "folder" ? folderSvg : "";
+          return '<button type="button" draggable="false" class="row" data-item-id="' + item.id + '" data-section-id="' + section.id + '">' + nameHtml(item.name, renaming) + icon + "</button>";
+        }).join("");
+        return '<section class="group" data-section="' + section.id + '"><button type="button" draggable="false" class="section-label" data-section-id="' + section.id + '">' + headerName + '<i class="rule"></i></button>' + items + "</section>";
+      }).join("");
+    }
+
+    function nameHtml(name, renaming) {
+      if (renaming) {
+        return '<input id="rename-input" class="name-input" spellcheck="false" autocomplete="off" value="' + esc(name) + '">';
+      }
+      return '<span class="name">' + esc(name) + "</span>";
+    }
+
+    function fit() {
+      widget.style.width = "max-content";
+      let content = 0;
+      widget.querySelectorAll(".section-label").forEach((row) => {
+        const name = row.querySelector(".name, .name-input");
+        if (!name) return;
+        content = Math.max(content, name.getBoundingClientRect().width + 28);
+      });
+      widget.querySelectorAll(".row").forEach((row) => {
+        const name = row.querySelector(".name, .name-input");
+        if (!name) return;
+        const icon = row.querySelector(".mark") ? 23 : 0;
+        content = Math.max(content, name.getBoundingClientRect().width + 16 + icon);
+      });
+      const width = Math.max(148, Math.ceil(content + 26));
+      widget.style.width = (Number.isFinite(width) ? width : 148) + "px";
+    }
+
+    function sizeInput(input) {
+      const style = getComputedStyle(input);
+      measure.style.fontSize = style.fontSize;
+      measure.style.fontWeight = style.fontWeight;
+      measure.textContent = input.value || " ";
+      input.style.width = Math.ceil(measure.getBoundingClientRect().width) + 2 + "px";
+    }
+
+    function bindRenameInput() {
+      const input = document.getElementById("rename-input");
+      if (!input) return;
+      sizeInput(input);
+      fit();
+      input.focus();
+      input.select();
+      input.addEventListener("input", () => {
+        sizeInput(input);
+        fit();
+      });
+      input.addEventListener("keydown", (event) => {
+        if (event.isComposing || event.keyCode === 229) return;
+        if (event.key === "Enter") {
+          event.preventDefault();
+          commitRename(false);
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          commitRename(true);
+        }
+      });
+      input.addEventListener("blur", () => {
+        if (!state.committing) commitRename(false);
+      });
+    }
+
+    function startRename(target) {
+      if (!target || !target.sectionId) return;
+      state.editing = true;
+      state.rename = { sectionId: target.sectionId, itemId: target.itemId || null };
+      renderWidget();
+    }
+
+    function commitRename(cancel) {
+      if (state.committing || !state.rename) return;
+      state.committing = true;
+      const input = document.getElementById("rename-input");
+      const rename = state.rename;
+      state.rename = null;
+      if (!cancel && input) {
+        const value = input.value.replace(/[\r\n]/g, "").trim();
+        const section = findSection(rename.sectionId);
+        if (section && value) {
+          if (rename.itemId) {
+            const item = section.items.find((entry) => entry.id === rename.itemId);
+            if (item) item.name = value;
+          } else {
+            section.name = value;
+          }
+          save();
+        }
+      }
+      renderWidget();
+      state.committing = false;
+    }
+
+    function addSection() {
+      const section = { id: uid(), name: "새 행", items: [] };
+      state.sections.push(section);
+      state.editing = true;
+      state.rename = { sectionId: section.id, itemId: null };
+      save();
+      renderWidget();
+    }
+
+    function addItem(kind, target) {
+      let section = target && target.sectionId ? findSection(target.sectionId) : null;
+      if (!section) section = state.sections[state.sections.length - 1];
+      if (!section) {
+        section = { id: uid(), name: "새 행", items: [] };
+        state.sections.push(section);
+      }
+      const item = {
+        id: uid(),
+        name: kind === "folder" ? "새 폴더" : "새 파일",
+        kind: kind
+      };
+      section.items.push(item);
+      state.editing = true;
+      state.rename = { sectionId: section.id, itemId: item.id };
+      save();
+      renderWidget();
+    }
+
+    function deleteTarget(target) {
+      if (!target || !target.sectionId) return;
+      if (target.itemId) {
+        const section = findSection(target.sectionId);
+        if (section) section.items = section.items.filter((item) => item.id !== target.itemId);
+      } else {
+        state.sections = state.sections.filter((section) => section.id !== target.sectionId);
+      }
+      save();
+      renderWidget();
+    }
+
+    function moveSection(sectionId, index) {
+      const current = state.sections.findIndex((section) => section.id === sectionId);
+      if (current < 0) return;
+      const [section] = state.sections.splice(current, 1);
+      state.sections.splice(index, 0, section);
+    }
+
+    function moveItem(itemId, sectionId, index) {
+      let moved = null;
+      state.sections.forEach((section) => {
+        const current = section.items.findIndex((item) => item.id === itemId);
+        if (current >= 0) moved = section.items.splice(current, 1)[0];
+      });
+      const dest = findSection(sectionId);
+      if (!moved || !dest) return;
+      dest.items.splice(Math.max(0, Math.min(index, dest.items.length)), 0, moved);
+    }
+
+    function menuButton(action, label, checked, danger) {
+      const tick = checked ? '<i class="tick"></i>' : "";
+      const className = danger ? ' class="danger"' : "";
+      return '<button type="button" data-action="' + action + '"' + className + ">" + label + tick + "</button>";
+    }
+
+    function renderMenu() {
+      if (!state.menu) {
+        menu.hidden = true;
+        menu.innerHTML = "";
+        return;
+      }
+      const target = state.menu.target;
+      const parts = [
+        menuButton("edit", state.editing ? "편집 완료" : "위젯 편집"),
+        menuButton("theme", "어두운 테마", state.dark)
+      ];
+      if (state.editing) {
+        parts.push('<div class="sep"></div>');
+        if (target.sectionId) {
+          parts.push(menuButton("rename", "이름 바꾸기"));
+          parts.push(menuButton("delete", "삭제", false, true));
+          parts.push('<div class="sep"></div>');
+        }
+        parts.push(menuButton("add-section", "행 추가"));
+        parts.push(menuButton("add-file", "파일 추가"));
+        parts.push(menuButton("add-folder", "폴더 추가"));
+      }
+      menu.hidden = false;
+      menu.classList.toggle("dark", state.dark);
+      menu.innerHTML = parts.join("");
+      menu.style.left = state.menu.x + "px";
+      menu.style.top = state.menu.y + "px";
+      const rect = menu.getBoundingClientRect();
+      if (rect.right > window.innerWidth - 8) {
+        menu.style.left = Math.max(8, state.menu.x - rect.width) + "px";
+      }
+      if (rect.bottom > window.innerHeight - 8) {
+        menu.style.top = Math.max(8, state.menu.y - rect.height) + "px";
+      }
+    }
+
+    function closeMenu() {
+      state.menu = null;
+      renderMenu();
+    }
+
+    function sectionIndexAt(clientY) {
+      const groups = [...widget.querySelectorAll(".group")].filter((group) => !group.classList.contains("is-dragging"));
+      for (let index = 0; index < groups.length; index += 1) {
+        const rect = groups[index].getBoundingClientRect();
+        if (clientY < rect.top + rect.height / 2) return { index: index, lineY: rect.top };
+      }
+      if (!groups.length) {
+        return { index: 0, lineY: widget.getBoundingClientRect().top + 16 };
+      }
+      const last = groups[groups.length - 1].getBoundingClientRect();
+      return { index: groups.length, lineY: last.bottom };
+    }
+
+    function itemTargetAt(clientY) {
+      const groups = [...widget.querySelectorAll(".group")].filter((group) => !group.classList.contains("is-dragging"));
+      if (!groups.length) return null;
+      let group = groups[groups.length - 1];
+      for (const candidate of groups) {
+        const rect = candidate.getBoundingClientRect();
+        if (clientY <= rect.bottom) {
+          group = candidate;
+          break;
+        }
+      }
+      const items = [...group.querySelectorAll(".row")].filter((row) => !row.classList.contains("is-dragging"));
+      const header = group.querySelector(".section-label").getBoundingClientRect();
+      if (!items.length) {
+        return { sectionId: group.dataset.section, index: 0, lineY: header.bottom };
+      }
+      for (let index = 0; index < items.length; index += 1) {
+        const rect = items[index].getBoundingClientRect();
+        if (clientY < rect.top + rect.height / 2) {
+          return { sectionId: group.dataset.section, index: index, lineY: rect.top };
+        }
+      }
+      const last = items[items.length - 1].getBoundingClientRect();
+      return { sectionId: group.dataset.section, index: items.length, lineY: last.bottom };
+    }
+
+    function placeInsert(lineY) {
+      const insert = document.getElementById("insert");
+      const rect = widget.getBoundingClientRect();
+      insert.style.display = "block";
+      insert.style.top = (lineY - rect.top) + "px";
+    }
+
+    function beginDrag(event) {
+      const source = pointer.kind === "section"
+        ? widget.querySelector('[data-section="' + pointer.sectionId + '"]')
+        : widget.querySelector('[data-item-id="' + pointer.itemId + '"]');
+      if (!source) return;
+      const rect = source.getBoundingClientRect();
+      const ghost = source.cloneNode(true);
+      ghost.classList.add("ghost");
+      if (state.dark) ghost.classList.add("dark");
+      ghost.style.width = rect.width + "px";
+      ghost.style.left = rect.left + "px";
+      ghost.style.top = rect.top + "px";
+      document.body.appendChild(ghost);
+      source.classList.add("is-dragging");
+      pointer.ghost = ghost;
+      pointer.originLeft = rect.left;
+      pointer.originTop = rect.top;
+      pointer.dragging = true;
+      document.body.classList.add("dragging");
+      closeMenu();
+      onMove(event);
+    }
+
+    function onMove(event) {
+      if (!pointer || event.pointerId !== pointer.pointerId) return;
+      const distance = Math.hypot(event.clientX - pointer.startX, event.clientY - pointer.startY);
+      if (!pointer.dragging) {
+        if (distance < 4) return;
+        beginDrag(event);
+        return;
+      }
+      pointer.ghost.style.left = (pointer.originLeft + event.clientX - pointer.startX) + "px";
+      pointer.ghost.style.top = (pointer.originTop + event.clientY - pointer.startY) + "px";
+      const drop = pointer.kind === "section" ? sectionIndexAt(event.clientY) : itemTargetAt(event.clientY);
+      pointer.drop = drop;
+      if (drop) placeInsert(drop.lineY);
+    }
+
+    function onUp(event) {
+      if (!pointer || (event && event.pointerId !== pointer.pointerId)) return;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      const active = pointer;
+      pointer = null;
+      document.body.classList.remove("dragging");
+      if (active.ghost) active.ghost.remove();
+      if (!active.dragging) return;
+      if (active.drop) {
+        if (active.kind === "section") moveSection(active.sectionId, active.drop.index);
+        else moveItem(active.itemId, active.drop.sectionId, active.drop.index);
+        save();
+      }
+      renderWidget();
+    }
+
+    widget.addEventListener("dragstart", (event) => event.preventDefault());
+
+    widget.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      if (state.rename && !event.target.closest("input")) {
+        commitRename(false);
+        return;
+      }
+      if (!state.editing || event.target.closest("input")) return;
+      const item = event.target.closest(".row");
+      const header = event.target.closest(".section-label");
+      if (!item && !header) return;
+      event.preventDefault();
+      pointer = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        kind: item ? "item" : "section",
+        sectionId: (item || header).dataset.sectionId,
+        itemId: item ? item.dataset.itemId : null,
+        dragging: false,
+        drop: null,
+        ghost: null
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    });
+
+    widget.addEventListener("dblclick", (event) => {
+      if (!state.editing || event.target.closest("input")) return;
+      const item = event.target.closest(".row");
+      const header = event.target.closest(".section-label");
+      if (!item && !header) return;
+      startRename({
+        sectionId: (item || header).dataset.sectionId,
+        itemId: item ? item.dataset.itemId : null
+      });
+    });
+
+    widget.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      const item = event.target.closest(".row");
+      const header = event.target.closest(".section-label");
+      state.menu = {
+        x: event.clientX,
+        y: event.clientY,
+        target: {
+          sectionId: item?.dataset.sectionId || header?.dataset.sectionId || null,
+          itemId: item?.dataset.itemId || null
+        }
+      };
+      renderMenu();
+    });
+
+    menu.addEventListener("click", (event) => {
+      const button = event.target.closest("button");
+      if (!button || !state.menu) return;
+      const action = button.dataset.action;
+      const target = state.menu.target;
+      if (action === "edit") {
+        state.editing = !state.editing;
+        widget.classList.toggle("editing", state.editing);
+        renderMenu();
+        return;
+      }
+      if (action === "theme") {
+        state.dark = !state.dark;
+        widget.classList.toggle("dark", state.dark);
+        save();
+        renderMenu();
+        return;
+      }
+      closeMenu();
+      if (action === "rename") startRename(target);
+      if (action === "delete") deleteTarget(target);
+      if (action === "add-section") addSection();
+      if (action === "add-file") addItem("file", target);
+      if (action === "add-folder") addItem("folder", target);
+    });
+
+    document.addEventListener("pointerdown", (event) => {
+      if (state.menu && !event.target.closest("#menu")) closeMenu();
+    }, true);
+
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      if (state.rename) commitRename(true);
+      else if (state.menu) closeMenu();
+    });
+
+    renderWidget();
+  </script>
+</body>
+</html>

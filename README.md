@@ -1,0 +1,30 @@
+# ShortDeck
+
+A frameless Windows desktop widget for pinning files and folders. Rounded corners and the shadow are drawn with per-pixel transparency, so the card sits directly on the desktop.
+
+![ShortDeck on the desktop](docs/preview.png)
+
+## Features
+
+- Drag the card across monitors. The point under the cursor stays put when the display scale changes.
+- Right-click for edit mode, a dark theme, opacity, background-only opacity, English or Korean, and close.
+- Add files and folders, rename them, reorder rows, and open them from the widget.
+- The window position and options come back the next time the widget opens.
+- Click anywhere outside an open menu to close it.
+
+## Requirements
+
+- Windows 10 or later
+- [Node.js](https://nodejs.org/)
+- [.NET 9 SDK](https://dotnet.microsoft.com/download)
+- Microsoft Edge WebView2 Runtime, which current versions of Edge already include
+
+## Run
+
+Double-click `start.bat` in the project folder.
+
+The script installs dependencies when they are missing, builds the page, starts a local server, and publishes the native window host on first launch. Leave the console window open. Closing it stops the widget.
+
+## License
+
+Released under the [MIT License](LICENSE).
